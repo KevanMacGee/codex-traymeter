@@ -1,3 +1,5 @@
+![Screenshot](Screenshot%202026-09-16%20202902.png)
+
 # Codex Traymeter
 
 A Windows 11 x64 tray utility. Hover for Codex's 5-hour and 7-day limits; right-click for Display, Start with Windows, Refresh, and Exit. No main window or notifications.
