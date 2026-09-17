@@ -1,45 +1,130 @@
 ![Screenshot](Screenshot%202026-09-16%20202902.png)
 
-# Codex Traymeter
+# Codex TrayMeter
 
-A Windows 11 x64 tray utility. Hover for Codex's 5-hour and 7-day limits; right-click for Display, Start with Windows, Refresh, and Exit. No main window or notifications.
+Codex TrayMeter is a small Windows tray utility that makes your Codex usage limits easy to check.
 
-Each available reset appears after the percentage: `5h: 66% remaining - 10:46pm 03:35 left` and `7d: 29% remaining - Oct 13 5:58pm 1d 13hrs left`. Reset times use your Windows local time zone. The 5-hour countdown rounds up to the next minute; the weekly countdown shows complete days and hours. Countdown text updates locally every 30 seconds and on hover, without extra server requests. Missing reset timestamps are omitted; elapsed resets show zero time left until Codex supplies a new reading.
+It runs quietly in the Windows notification area. Hover over its icon to see your current **5-hour** and **7-day** Codex limits, including when they reset. No need to open Codex or click through its menus just to check your usage.
 
-## Build and run
+There is no main window, no dashboard, and no notifications.
 
-Requires the .NET 8 SDK and an installed Codex CLI signed in through Codex itself (`codex login`). The app finds `codex.exe` on PATH or the native binary in a standard npm installation. It never reads authentication files.
+## What it shows
+
+Hover over the tray icon to see something like:
+
+```text
+Codex Usage
+5h: 66% remaining - 10:46pm 03:35 left
+7d: 29% remaining - Oct 13 5:58pm 1d 13hrs left
+```
+
+By default, TrayMeter shows how much usage you have **remaining**. You can switch it to show how much has been **used** instead.
+
+Right-click the tray icon for:
+
+- **Display** → Remaining / Used
+- **Start with Windows**
+- **Refresh**
+- **Exit**
+
+![Screenshot](Screenshot%202026-09-17%20123118.png)
+
+*Right click menu*
+
+## Requirements
+
+- Windows 11 x64
+- Codex CLI installed
+- Signed in to Codex (`codex login`)
+
+TrayMeter uses your existing Codex sign-in. It does not read or store your authentication files.
+
+## Install
+
+You need the **.NET 8 SDK** to build TrayMeter.
+
+1. Download the project from GitHub using **Code → Download ZIP**.
+2. Extract the ZIP somewhere on your computer.
+3. Open the extracted folder that contains `CodexTraymeter.csproj`.
+4. Open PowerShell in that folder.
+
+Then run:
+
+```powershell
+dotnet publish CodexTraymeter.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o publish
+```
+
+When it finishes, the app will be here:
+
+```text
+publish\CodexTraymeter.exe
+```
+
+Move `CodexTraymeter.exe` to a permanent folder before enabling **Start with Windows**, then double-click it to run.
+
+The published app is self-contained, so .NET does not need to be installed on the computer where you run it. The Codex CLI is still required.
+
+Windows may place the icon under the tray overflow arrow (`^`) the first time you run it. You can drag it into the visible notification area if you want it always available.
+
+## Run from source
+
+If you only want to build and run the normal development version:
 
 ```powershell
 dotnet build CodexTraymeter.csproj -c Release
 .\bin\Release\net8.0-windows\CodexTraymeter.exe
 ```
 
-## Standalone Windows x64 executable
+## Using TrayMeter
 
-```powershell
-dotnet publish CodexTraymeter.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o publish
-.\publish\CodexTraymeter.exe
-```
+Once TrayMeter is running, there is nothing else you need to open.
 
-No .NET installation is needed for the published app; Codex CLI is still required. Keep the executable in a stable folder before enabling **Start with Windows**. Windows may initially put the icon in the tray overflow; drag it into the visible notification area if desired.
+Hover over its tray icon whenever you want to check your Codex limits.
 
-Display mode is saved in `%LOCALAPPDATA%\CodexTraymeter\settings.json`. Startup uses the current user's `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` entry named `CodexTraymeter`, without administrator privileges. Disable startup before moving or deleting the executable. The menu also checks Windows' StartupApproved state.
+Use **Refresh** from the right-click menu if you want to request a fresh reading immediately. Otherwise, TrayMeter refreshes automatically in the background.
 
-The app keeps one `codex app-server --listen stdio://` child, sends `initialize` / `initialized`, reads `account/rateLimits/read`, and listens for `account/rateLimits/updated`. It also refreshes every two minutes. Requests time out after 20 seconds; failures retain the last reading with a subtle stale label and retry on the next refresh. Exit closes stdin and, if needed, terminates its own child tree. Analytics and OpenTelemetry export are disabled for the child. Usage values are never saved.
+If a refresh temporarily fails, TrayMeter keeps the last good reading instead of replacing it with bad data.
 
-Protocol checked against installed Codex **0.122.0**, generated TypeScript definitions, and current official source on 2026-09-16. Selects `rateLimitsByLimitId.codex` when available and matches windows by 300 / 10080 minutes. Other quota buckets are ignored.
+## Start with Windows
 
-- [Official app-server documentation](https://developers.openai.com/codex/app-server)
-- [Official protocol definitions](https://github.com/openai/codex/tree/main/codex-rs/app-server-protocol/schema/typescript/v2)
+Right-click the tray icon and check **Start with Windows**.
 
-## Checks
+TrayMeter adds itself to the current user's Windows startup list and does not require administrator privileges.
+
+If you plan to move or delete `CodexTraymeter.exe`, turn **Start with Windows** off first.
+
+## How it works
+
+TrayMeter talks to Codex through the local `codex app-server` interface and reads the same rate-limit information Codex uses for your account.
+
+It tracks the normal:
+
+- **5-hour window**
+- **7-day window**
+
+It refreshes automatically every two minutes and also listens for Codex rate-limit updates. Reset countdowns are updated locally between refreshes.
+
+Usage values are not saved to disk. The only saved setting is whether you prefer **Remaining** or **Used** display mode.
+
+TrayMeter does not include analytics or telemetry.
+
+## Development checks
+
+Run the built-in checks with:
 
 ```powershell
 dotnet run --project tests/CodexTraymeter.Checks.csproj
+```
+
+For checks against your live Codex sign-in:
+
+```powershell
 dotnet run --project tests/CodexTraymeter.Checks.csproj -- --live
 ```
 
-The live check uses Codex's existing sign-in, verifies repeated reads on one connection, stops only its own test child to check recovery, then checks child cleanup. It does not run a model or change credentials. If unavailable, sign in with Codex, verify `codex --version`, and choose Refresh. There are no error dialogs or diagnostic logs containing account data.
+The live check uses your existing Codex sign-in. It does not run a model or change your credentials.
 
-Verified locally: Release build and standalone publish, parsing/formatting checks, live reads, recovery and child cleanup, no main window, and second-instance exit. Visual hover/menu behavior and an actual Windows sign-in startup cycle still need a manual check.
+## Codex protocol references
+
+- [Official Codex app-server documentation](https://developers.openai.com/codex/app-server)
+- [Official Codex protocol definitions](https://github.com/openai/codex/tree/main/codex-rs/app-server-protocol/schema/typescript/v2)
