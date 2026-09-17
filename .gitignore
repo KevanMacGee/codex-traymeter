@@ -24,4 +24,8 @@ ignore/
 *.sln
 *.sw?
 
-# This is copied from another random web project and needs cleaning.
+bin/
+obj/
+publish/
+.vs/
+*.user

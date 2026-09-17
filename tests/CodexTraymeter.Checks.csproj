@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\UsageState.cs" Link="UsageState.cs" />
+    <Compile Include="..\Settings.cs" Link="Settings.cs" />
+    <Compile Include="..\CodexUsageService.cs" Link="CodexUsageService.cs" />
+  </ItemGroup>
+</Project>
