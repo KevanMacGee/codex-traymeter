@@ -6,6 +6,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly Icon icon;
     private readonly ContextMenuStrip menu = new();
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 120_000 };
+    private readonly System.Windows.Forms.Timer tooltipTimer = new() { Interval = 30_000 };
     private readonly Control dispatcher = new();
     private readonly CodexUsageService service = new();
     private readonly ToolStripMenuItem remaining = new("Remaining");
@@ -31,6 +32,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
         refresh.Click += async (_, _) => await RefreshAsync();
         timer.Tick += async (_, _) => await RefreshAsync();
         tray = new NotifyIcon { Icon = icon, ContextMenuStrip = menu, Text = state.Tooltip(mode), Visible = true };
+        tooltipTimer.Tick += (_, _) => UpdateTooltip();
+        tray.MouseMove += (_, _) => UpdateTooltip();
         service.Changed += next =>
         {
             if (exiting) return;
@@ -39,6 +42,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         };
         UpdateTooltip();
         timer.Start();
+        tooltipTimer.Start();
         _ = RefreshAsync();
     }
 
@@ -52,7 +56,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
     {
         remaining.Checked = mode == DisplayMode.Remaining;
         used.Checked = mode == DisplayMode.Used;
-        tray.Text = state.Tooltip(mode); // At most 75 characters; NotifyIcon supports 127.
+        string text = state.Tooltip(mode);
+        if (tray.Text != text) tray.Text = text;
     }
 
     private async Task RefreshAsync()
@@ -74,6 +79,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         if (exiting) return;
         exiting = true;
         timer.Stop();
+        tooltipTimer.Stop();
         tray.Visible = false;
         service.Dispose();
     }
@@ -83,7 +89,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         if (disposing)
         {
             Cleanup();
-            timer.Dispose(); tray.Dispose(); menu.Dispose(); icon.Dispose(); dispatcher.Dispose();
+            timer.Dispose(); tooltipTimer.Dispose(); tray.Dispose(); menu.Dispose(); icon.Dispose(); dispatcher.Dispose();
         }
         base.Dispose(disposing);
     }

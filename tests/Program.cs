@@ -34,6 +34,24 @@ Check((swapped with { Stale = true }).Tooltip(DisplayMode.Remaining).Contains("(
 Check(new UsageState().Tooltip(DisplayMode.Remaining) == "Codex Usage — unavailable", "Initial unavailable state");
 Check(new UsageState(100, 100, true).Tooltip(DisplayMode.Remaining).Length <= 127, "Native tooltip length");
 
+var clock = new DateTimeOffset(2026, 10, 12, 19, 11, 0, TimeSpan.Zero);
+var resets = new UsageState(34, 71, FiveHourReset: clock.AddHours(3).AddMinutes(35),
+    WeeklyReset: new DateTimeOffset(2026, 10, 14, 8, 58, 0, TimeSpan.Zero));
+Check(resets.Tooltip(DisplayMode.Remaining, clock, TimeZoneInfo.Utc) ==
+    "Codex Usage\n5h: 66% remaining - 10:46pm 03:35 left\n7d: 29% remaining - Oct 14 8:58am 1d 13hrs left", "Reset times and countdowns");
+Check(resets.Tooltip(DisplayMode.Used, clock.AddMinutes(1), TimeZoneInfo.Utc).Contains("34% used - 10:46pm 03:34 left"), "Countdown advances in used mode");
+Check(resets.Tooltip(DisplayMode.Remaining, clock.AddDays(5), TimeZoneInfo.Utc).Contains("00:00 left") &&
+    resets.Tooltip(DisplayMode.Remaining, clock.AddDays(5), TimeZoneInfo.Utc).Contains("0d 0hrs left"), "Elapsed countdowns never negative");
+var zone = TimeZoneInfo.CreateCustomTimeZone("test", TimeSpan.FromHours(-4), "test", "test");
+Check(resets.Tooltip(DisplayMode.Remaining, clock, zone).Contains("6:46pm 03:35 left"), "Local time conversion does not change countdown");
+Check(resets.Tooltip(DisplayMode.Remaining, clock.AddSeconds(1), TimeZoneInfo.Utc).Contains("03:35 left"), "Partial minutes round up");
+var parsedReset = Parse("""{"rateLimits":{"primary":{"windowDurationMins":10080,"usedPercent":71,"resetsAt":1791907080},"secondary":{"windowDurationMins":300,"usedPercent":34,"resetsAt":1791845160}}}""")!;
+Check(parsedReset.FiveHourReset?.ToUnixTimeSeconds() == 1791845160 && parsedReset.WeeklyReset?.ToUnixTimeSeconds() == 1791907080, "Reset timestamps follow duration-matched windows");
+var invalidReset = Parse("""{"rateLimits":{"primary":{"windowDurationMins":300,"usedPercent":34,"resetsAt":9223372036854775807},"secondary":{"windowDurationMins":10080,"usedPercent":71,"resetsAt":"bad"}}}""")!;
+Check(invalidReset.FiveHourUsed == 34 && invalidReset.WeeklyUsed == 71 && invalidReset.FiveHourReset is null && invalidReset.WeeklyReset is null, "Invalid reset timestamps preserve usage");
+Check((resets with { Stale = true, FiveHourUsed = 0, WeeklyUsed = 0 }).Tooltip(DisplayMode.Remaining, clock, TimeZoneInfo.Utc).Length <= 127, "Full stale tooltip fits Windows limit");
+Check((resets with { FiveHourReset = DateTimeOffset.MaxValue, WeeklyReset = DateTimeOffset.MaxValue }).Tooltip(DisplayMode.Remaining, clock, TimeZoneInfo.Utc).Length <= 127, "Extreme timestamps fit Windows limit");
+
 if (args.Contains("--live"))
 {
     using var service = new CodexUsageService();

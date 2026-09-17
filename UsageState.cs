@@ -1,15 +1,34 @@
 using System.Text.Json;
+using System.Globalization;
 
 namespace CodexTraymeter;
 
-internal sealed record UsageState(double? FiveHourUsed = null, double? WeeklyUsed = null, bool Stale = false)
+internal sealed record UsageState(double? FiveHourUsed = null, double? WeeklyUsed = null, bool Stale = false,
+    DateTimeOffset? FiveHourReset = null, DateTimeOffset? WeeklyReset = null)
 {
-    public string Tooltip(DisplayMode mode)
+    public string Tooltip(DisplayMode mode, DateTimeOffset? now = null, TimeZoneInfo? timeZone = null)
     {
         if (FiveHourUsed is null && WeeklyUsed is null) return "Codex Usage — unavailable";
         string Format(double? value) => value is null ? "unavailable" :
             $"{Math.Round(mode == DisplayMode.Remaining ? 100 - Math.Clamp(value.Value, 0, 100) : Math.Clamp(value.Value, 0, 100), MidpointRounding.AwayFromZero):0}% {(mode == DisplayMode.Remaining ? "remaining" : "used")}";
-        return $"Codex Usage{(Stale ? " (stale)" : "")}\n5h: {Format(FiveHourUsed)}\n7d: {Format(WeeklyUsed)}";
+        var current = now ?? DateTimeOffset.UtcNow;
+        string Reset(DateTimeOffset? reset, bool weekly)
+        {
+            if (reset is null) return "";
+            var local = TimeZoneInfo.ConvertTime(reset.Value, timeZone ?? TimeZoneInfo.Local);
+            string time = local.ToString("h:mmtt", CultureInfo.InvariantCulture).ToLowerInvariant();
+            double minutes = Math.Max(0, (reset.Value - current).TotalMinutes);
+            long wholeMinutes = (long)Math.Ceiling(minutes);
+            long hours = (long)(minutes / 60);
+            string left = weekly ? $"{hours / 24}d {hours % 24}hrs left" : $"{wholeMinutes / 60:00}:{wholeMinutes % 60:00} left";
+            string date = weekly ? local.ToString("MMM d", CultureInfo.InvariantCulture) + " " : "";
+            return $" - {date}{time} {left}";
+        }
+        string heading = $"Codex Usage{(Stale ? " (stale)" : "")}";
+        string basic = $"{heading}\n5h: {Format(FiveHourUsed)}\n7d: {Format(WeeklyUsed)}";
+        string detailed = $"{heading}\n5h: {Format(FiveHourUsed)}{(FiveHourUsed is null ? "" : Reset(FiveHourReset, false))}\n7d: {Format(WeeklyUsed)}{(WeeklyUsed is null ? "" : Reset(WeeklyReset, true))}";
+        // Never let unexpected timestamps overflow the native tooltip buffer.
+        return detailed.Length <= 127 ? detailed : basic;
     }
 
     // A null result means this was another bucket, not an update to normal Codex limits.
@@ -27,6 +46,7 @@ internal sealed record UsageState(double? FiveHourUsed = null, double? WeeklyUse
             id.GetString() is { } name && name != "codex") return null;
 
         double? five = null, week = null;
+        DateTimeOffset? fiveReset = null, weekReset = null;
         bool hasWindowFields = false;
         foreach (string key in new[] { "primary", "secondary" })
         {
@@ -39,10 +59,16 @@ internal sealed record UsageState(double? FiveHourUsed = null, double? WeeklyUse
             if (minutes != 300 && minutes != 10080) continue;
             if (!window.TryGetProperty("usedPercent", out var used) || !used.TryGetDouble(out double value) || !double.IsFinite(value))
                 throw new JsonException("Invalid usage.");
-            if (minutes == 300) five = value;
-            else week = value;
+            DateTimeOffset? reset = null;
+            if (window.TryGetProperty("resetsAt", out var timestamp) && timestamp.ValueKind == JsonValueKind.Number && timestamp.TryGetInt64(out long seconds))
+            {
+                try { reset = DateTimeOffset.FromUnixTimeSeconds(seconds); }
+                catch (ArgumentOutOfRangeException) { /* Keep valid usage even if reset is invalid. */ }
+            }
+            if (minutes == 300) { five = value; fiveReset = reset; }
+            else { week = value; weekReset = reset; }
         }
         if (!hasWindowFields) throw new JsonException("Missing windows.");
-        return new UsageState(five, week);
+        return new UsageState(five, week, FiveHourReset: fiveReset, WeeklyReset: weekReset);
     }
 }

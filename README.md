@@ -2,6 +2,8 @@
 
 A Windows 11 x64 tray utility. Hover for Codex's 5-hour and 7-day limits; right-click for Display, Start with Windows, Refresh, and Exit. No main window or notifications.
 
+Each available reset appears after the percentage: `5h: 66% remaining - 10:46pm 03:35 left` and `7d: 29% remaining - Oct 13 5:58pm 1d 13hrs left`. Reset times use your Windows local time zone. The 5-hour countdown rounds up to the next minute; the weekly countdown shows complete days and hours. Countdown text updates locally every 30 seconds and on hover, without extra server requests. Missing reset timestamps are omitted; elapsed resets show zero time left until Codex supplies a new reading.
+
 ## Build and run
 
 Requires the .NET 8 SDK and an installed Codex CLI signed in through Codex itself (`codex login`). The app finds `codex.exe` on PATH or the native binary in a standard npm installation. It never reads authentication files.
