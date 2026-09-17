@@ -2,11 +2,13 @@
 
 # Codex TrayMeter
 
+Release 1.0 is out. [Download Codex TrayMeter for Windows](https://github.com/KevanMacGee/codex-traymeter/releases/latest/download/CodexTraymeter.exe)
+
 Codex TrayMeter is a small Windows tray utility that makes your Codex usage limits easy to check.
 
 It runs quietly in the Windows notification area. Hover over its icon to see your current **5-hour** and **7-day** Codex limits, including when they reset. No need to open Codex or click through its menus just to check your usage.
 
-There is no main window, no dashboard, and no notifications.
+There is no main window, no dashboard, and no notifications. It is meant to be minimal and utilitarian.
 
 ## What it shows
 
@@ -60,7 +62,7 @@ When it finishes, the app will be here:
 publish\CodexTraymeter.exe
 ```
 
-Move `CodexTraymeter.exe` to a permanent folder before enabling **Start with Windows**, then double-click it to run.
+❗Move `CodexTraymeter.exe` to a permanent folder before enabling **Start with Windows**, then double-click it to run.
 
 The published app is self-contained, so .NET does not need to be installed on the computer where you run it. The Codex CLI is still required.
 
@@ -85,13 +87,15 @@ Use **Refresh** from the right-click menu if you want to request a fresh reading
 
 If a refresh temporarily fails, TrayMeter keeps the last good reading instead of replacing it with bad data.
 
+This was vibe coded to fill a need. It gives the basic info in a basic way. The 1.0 release might be the first and only release. I'd like to make a prettier display but have no plans to do so as of the moment. Initial build and tech were OAI Astra Light. The function, info included and other small finishing decisions were made by a human.
+
 ## Start with Windows
 
 Right-click the tray icon and check **Start with Windows**.
 
 TrayMeter adds itself to the current user's Windows startup list and does not require administrator privileges.
 
-If you plan to move or delete `CodexTraymeter.exe`, turn **Start with Windows** off first.
+❗If you plan to move or delete `CodexTraymeter.exe`, turn **Start with Windows** off first.
 
 ## How it works
 
@@ -106,7 +110,7 @@ It refreshes automatically every two minutes and also listens for Codex rate-lim
 
 Usage values are not saved to disk. The only saved setting is whether you prefer **Remaining** or **Used** display mode.
 
-TrayMeter does not include analytics or telemetry.
+❗TrayMeter does not include analytics or telemetry.
 
 ## Development checks
 
