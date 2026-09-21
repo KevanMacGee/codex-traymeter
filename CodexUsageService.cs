@@ -104,6 +104,7 @@ internal sealed class CodexUsageService : IDisposable
             foreach (var relative in new[]
             {
                 "codex.exe",
+                @"node_modules\@openai\codex\node_modules\@openai\codex-win32-x64\vendor\x86_64-pc-windows-msvc\bin\codex.exe",
                 @"node_modules\@openai\codex\node_modules\@openai\codex-win32-x64\vendor\x86_64-pc-windows-msvc\codex\codex.exe",
                 @"node_modules\@openai\codex-win32-x64\vendor\x86_64-pc-windows-msvc\codex\codex.exe",
                 @"node_modules\@openai\codex\vendor\x86_64-pc-windows-msvc\codex\codex.exe"
