@@ -22,6 +22,15 @@ Codex Usage
 
 By default, TrayMeter shows how much usage you have **remaining**. You can switch it to show how much has been **used** instead.
 
+The tray icon also changes color when your soonest-expiring available banked reset gets close to expiring:
+
+- More than 12 hours remaining: normal icon
+- 12 hours or less: green
+- 3 hours or less: yellow
+- 1 hour or less: red
+
+Expired resets are ignored. If no available reset has a usable expiration time, TrayMeter uses the normal icon.
+
 Right-click the tray icon for:
 
 - **Display** → Remaining / Used
@@ -36,10 +45,24 @@ Right-click the tray icon for:
 ## Requirements
 
 - Windows 11 x64
-- Codex CLI installed
+- Codex CLI 0.155.1 or newer
 - Signed in to Codex (`codex login`)
 
 TrayMeter uses your existing Codex sign-in. It does not read or store your authentication files.
+
+Check your installed CLI version with:
+
+```powershell
+codex --version
+```
+
+Update it with:
+
+```powershell
+npm install -g @openai/codex@latest
+```
+
+Version 0.155.1 is the oldest version currently verified with TrayMeter's banked-reset expiration colors. Older versions may still provide the normal 5-hour and 7-day usage readings, but may not provide the expiration details needed to change the icon color.
 
 ## Install
 
