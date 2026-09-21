@@ -4,6 +4,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
 {
     private readonly NotifyIcon tray;
     private readonly Icon icon;
+    private readonly TrayIconVariants iconVariants;
     private readonly ContextMenuStrip menu = new();
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 120_000 };
     private readonly System.Windows.Forms.Timer tooltipTimer = new() { Interval = 30_000 };
@@ -15,6 +16,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly ToolStripMenuItem refresh = new("Refresh");
     private DisplayMode mode = Settings.Load();
     private UsageState state = new();
+    private ResetIconColor iconColor = ResetIconColor.Normal;
     private bool exiting;
 
     public TrayApplicationContext()
@@ -22,6 +24,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _ = dispatcher.Handle; // Invisible marshal target, never a window or taskbar button.
         using var stream = typeof(Program).Assembly.GetManifestResourceStream("CodexTraymeter.Assets.tray.ico")!;
         icon = new Icon(stream);
+        iconVariants = new TrayIconVariants(icon);
         var display = new ToolStripMenuItem("Display");
         display.DropDownItems.AddRange([remaining, used]);
         menu.Items.AddRange([display, startup, refresh, new ToolStripMenuItem("Exit", null, (_, _) => ExitThread())]);
@@ -56,8 +59,17 @@ internal sealed class TrayApplicationContext : ApplicationContext
     {
         remaining.Checked = mode == DisplayMode.Remaining;
         used.Checked = mode == DisplayMode.Used;
+        UpdateTrayIcon();
         string text = state.Tooltip(mode);
         if (tray.Text != text) tray.Text = text;
+    }
+
+    private void UpdateTrayIcon()
+    {
+        ResetIconColor next = ResetIconState.Select(state.BankedResetExpirations, DateTimeOffset.UtcNow);
+        if (next == iconColor) return;
+        tray.Icon = iconVariants.Get(next);
+        iconColor = next;
     }
 
     private async Task RefreshAsync()
@@ -89,7 +101,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         if (disposing)
         {
             Cleanup();
-            timer.Dispose(); tooltipTimer.Dispose(); tray.Dispose(); menu.Dispose(); icon.Dispose(); dispatcher.Dispose();
+            timer.Dispose(); tooltipTimer.Dispose(); tray.Dispose(); menu.Dispose(); iconVariants.Dispose(); icon.Dispose(); dispatcher.Dispose();
         }
         base.Dispose(disposing);
     }

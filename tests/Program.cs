@@ -52,6 +52,52 @@ Check(invalidReset.FiveHourUsed == 34 && invalidReset.WeeklyUsed == 71 && invali
 Check((resets with { Stale = true, FiveHourUsed = 0, WeeklyUsed = 0 }).Tooltip(DisplayMode.Remaining, clock, TimeZoneInfo.Utc).Length <= 127, "Full stale tooltip fits Windows limit");
 Check((resets with { FiveHourReset = DateTimeOffset.MaxValue, WeeklyReset = DateTimeOffset.MaxValue }).Tooltip(DisplayMode.Remaining, clock, TimeZoneInfo.Utc).Length <= 127, "Extreme timestamps fit Windows limit");
 
+Check(ResetIconState.Select(null, clock) == ResetIconColor.Normal, "No banked reset uses normal icon");
+Check(ResetIconState.Select(Array.Empty<DateTimeOffset>(), clock) == ResetIconColor.Normal, "No available banked resets use normal icon");
+Check(ResetIconState.Select(new[] { clock.AddHours(12).AddTicks(1) }, clock) == ResetIconColor.Normal, "More than 12 hours uses normal icon");
+Check(ResetIconState.Select(new[] { clock.AddHours(12) }, clock) == ResetIconColor.Green, "Exactly 12 hours uses green icon");
+Check(ResetIconState.Select(new[] { clock.AddHours(4) }, clock) == ResetIconColor.Green, "Four hours uses green icon");
+Check(ResetIconState.Select(new[] { clock.AddHours(3) }, clock) == ResetIconColor.Yellow, "Exactly 3 hours uses yellow icon");
+Check(ResetIconState.Select(new[] { clock.AddHours(2).AddMinutes(59) }, clock) == ResetIconColor.Yellow, "Under 3 hours uses yellow icon");
+Check(ResetIconState.Select(new[] { clock.AddHours(1) }, clock) == ResetIconColor.Red, "Exactly 1 hour uses red icon");
+Check(ResetIconState.Select(new[] { clock.AddMinutes(59) }, clock) == ResetIconColor.Red, "Under 1 hour uses red icon");
+Check(ResetIconState.Select(new[] { clock.AddHours(5), clock.AddHours(2), clock.AddHours(14) }, clock) == ResetIconColor.Yellow,
+    "Use earliest available reset when multiple exist");
+Check(ResetIconState.Select(new[] { clock.AddHours(-1), clock.AddHours(14) }, clock) == ResetIconColor.Normal,
+    "Ignore expired banked resets");
+Check(ResetIconState.Select(new[] { clock.AddHours(-1) }, clock) == ResetIconColor.Normal,
+    "Expired reset does not keep icon red");
+Check(ResetIconState.Select(new[] { clock }, clock) == ResetIconColor.Normal,
+    "Reset expiring at the current time is inactive");
+
+var bankedJson = JsonSerializer.Serialize(new
+{
+    rateLimits = new { primary = new { windowDurationMins = 300, usedPercent = 34 } },
+    rateLimitResetCredits = new
+    {
+        availableCount = 4,
+        credits = new[]
+        {
+            new { id = "later", resetType = "codexRateLimits", status = "available", expiresAt = (long?)clock.AddHours(4).ToUnixTimeSeconds() },
+            new { id = "soon", resetType = "codexRateLimits", status = "available", expiresAt = (long?)clock.AddHours(2).ToUnixTimeSeconds() },
+            new { id = "redeemed", resetType = "codexRateLimits", status = "redeemed", expiresAt = (long?)clock.AddMinutes(30).ToUnixTimeSeconds() },
+            new { id = "other-type", resetType = "unknown", status = "available", expiresAt = (long?)clock.AddMinutes(10).ToUnixTimeSeconds() },
+            new { id = "no-expiry", resetType = "codexRateLimits", status = "available", expiresAt = (long?)null }
+        }
+    }
+});
+var bankedResets = Parse(bankedJson)!;
+Check(bankedResets.BankedResetExpirations?.Count == 2, "Parse only available Codex reset expirations");
+Check(ResetIconState.Select(bankedResets.BankedResetExpirations, clock) == ResetIconColor.Yellow,
+    "Select the soonest parsed banked reset expiration");
+var noExpiry = Parse("""{"rateLimits":{"primary":{"windowDurationMins":300,"usedPercent":34}},"rateLimitResetCredits":{"availableCount":1,"credits":[{"id":"no-expiry","resetType":"codexRateLimits","status":"available","expiresAt":null}]}}""")!;
+Check(noExpiry.BankedResetExpirations?.Count == 0 &&
+    ResetIconState.Select(noExpiry.BankedResetExpirations, clock) == ResetIconColor.Normal,
+    "Missing banked reset expiration uses normal icon");
+var staleBankedResets = bankedResets with { Stale = true };
+Check(ResetIconState.Select(staleBankedResets.BankedResetExpirations, clock) == ResetIconColor.Yellow,
+    "Stale usage refresh preserves the last known banked reset expiration");
+
 if (args.Contains("--live"))
 {
     using var service = new CodexUsageService();

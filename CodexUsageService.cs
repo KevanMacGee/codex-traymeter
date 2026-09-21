@@ -57,17 +57,26 @@ internal sealed class CodexUsageService : IDisposable
     private void HandleNotification(string method, JsonElement payload)
     {
         if (method != "account/rateLimits/updated") return;
-        try { Apply(payload); }
+        try { Apply(payload, preserveMissingBankedResets: true); }
         catch { MarkStale(); }
     }
 
-    private void Apply(JsonElement payload)
+    private void Apply(JsonElement payload, bool preserveMissingBankedResets = false)
     {
         var next = UsageState.Parse(payload);
         if (next is null) return;
         lock (sync)
         {
             if (disposed) return;
+            if (next.BankedResetExpirations is null)
+            {
+                next = next with
+                {
+                    BankedResetExpirations = preserveMissingBankedResets
+                        ? state.BankedResetExpirations
+                        : Array.Empty<DateTimeOffset>()
+                };
+            }
             state = next;
             Changed?.Invoke(state);
         }

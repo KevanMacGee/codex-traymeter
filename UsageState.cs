@@ -6,6 +6,8 @@ namespace CodexTraymeter;
 internal sealed record UsageState(double? FiveHourUsed = null, double? WeeklyUsed = null, bool Stale = false,
     DateTimeOffset? FiveHourReset = null, DateTimeOffset? WeeklyReset = null)
 {
+    public IReadOnlyList<DateTimeOffset>? BankedResetExpirations { get; init; }
+
     public string Tooltip(DisplayMode mode, DateTimeOffset? now = null, TimeZoneInfo? timeZone = null)
     {
         if (FiveHourUsed is null && WeeklyUsed is null) return "Codex Usage — unavailable";
@@ -69,6 +71,36 @@ internal sealed record UsageState(double? FiveHourUsed = null, double? WeeklyUse
             else { week = value; weekReset = reset; }
         }
         if (!hasWindowFields) throw new JsonException("Missing windows.");
-        return new UsageState(five, week, FiveHourReset: fiveReset, WeeklyReset: weekReset);
+        return new UsageState(five, week, FiveHourReset: fiveReset, WeeklyReset: weekReset)
+        {
+            BankedResetExpirations = ParseBankedResetExpirations(payload)
+        };
+    }
+
+    private static IReadOnlyList<DateTimeOffset>? ParseBankedResetExpirations(JsonElement payload)
+    {
+        // Rate-limit update notifications are sparse and omit this full-read-only detail.
+        if (!payload.TryGetProperty("rateLimitResetCredits", out var summary)) return null;
+        if (summary.ValueKind != JsonValueKind.Object ||
+            !summary.TryGetProperty("credits", out var credits) ||
+            credits.ValueKind != JsonValueKind.Array)
+            return Array.Empty<DateTimeOffset>();
+
+        var expirations = new List<DateTimeOffset>();
+        foreach (var credit in credits.EnumerateArray())
+        {
+            if (credit.ValueKind != JsonValueKind.Object ||
+                !credit.TryGetProperty("resetType", out var resetType) ||
+                resetType.ValueKind != JsonValueKind.String || resetType.GetString() != "codexRateLimits" ||
+                !credit.TryGetProperty("status", out var status) ||
+                status.ValueKind != JsonValueKind.String || status.GetString() != "available" ||
+                !credit.TryGetProperty("expiresAt", out var timestamp) ||
+                timestamp.ValueKind != JsonValueKind.Number || !timestamp.TryGetInt64(out long seconds))
+                continue;
+
+            try { expirations.Add(DateTimeOffset.FromUnixTimeSeconds(seconds)); }
+            catch (ArgumentOutOfRangeException) { /* Ignore invalid timestamps. */ }
+        }
+        return expirations;
     }
 }
