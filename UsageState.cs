@@ -10,10 +10,19 @@ internal sealed record UsageState(double? FiveHourUsed = null, double? WeeklyUse
 
     public string Tooltip(DisplayMode mode, DateTimeOffset? now = null, TimeZoneInfo? timeZone = null)
     {
-        if (FiveHourUsed is null && WeeklyUsed is null) return "Codex Usage — unavailable";
         string Format(double? value) => value is null ? "unavailable" :
-            $"{Math.Round(mode == DisplayMode.Remaining ? 100 - Math.Clamp(value.Value, 0, 100) : Math.Clamp(value.Value, 0, 100), MidpointRounding.AwayFromZero):0}% {(mode == DisplayMode.Remaining ? "remaining" : "used")}";
+            $"{Math.Round(mode == DisplayMode.Remaining ? 100 - Math.Clamp(value.Value, 0, 100) : Math.Clamp(value.Value, 0, 100), MidpointRounding.AwayFromZero):0}% {(mode == DisplayMode.Remaining ? "left" : "used")}";
         var current = now ?? DateTimeOffset.UtcNow;
+        string BankedTime(DateTimeOffset expiration)
+        {
+            long hours = (long)(expiration - current).TotalHours;
+            return hours < 1 ? "<1h" : hours < 24 ? $"{hours}h" : $"{hours / 24}d {hours % 24}h";
+        }
+        var upcoming = BankedResetExpirations?.Where(expiration => expiration > current)
+            .OrderBy(expiration => expiration).Take(2).Select(BankedTime).ToArray();
+        string banked = upcoming is { Length: > 0 } ? "\nBanked: " + string.Join(", ", upcoming) : "";
+        string heading = $"Codex{(Stale ? " (stale)" : "")}";
+        if (FiveHourUsed is null && WeeklyUsed is null) return $"{heading} — unavailable{banked}";
         string Reset(DateTimeOffset? reset, bool weekly)
         {
             if (reset is null) return "";
@@ -22,14 +31,13 @@ internal sealed record UsageState(double? FiveHourUsed = null, double? WeeklyUse
             double minutes = Math.Max(0, (reset.Value - current).TotalMinutes);
             long wholeMinutes = (long)Math.Ceiling(minutes);
             long hours = (long)(minutes / 60);
-            string left = weekly ? $"{hours / 24}d {hours % 24}hrs left" : $"{wholeMinutes / 60:00}:{wholeMinutes % 60:00} left";
-            string date = weekly ? local.ToString("MMM d", CultureInfo.InvariantCulture) + " " : "";
+            string left = weekly ? $"{hours / 24}d {hours % 24}h left" : $"{wholeMinutes / 60:00}:{wholeMinutes % 60:00} left";
+            string date = weekly ? local.ToString("M/d", CultureInfo.InvariantCulture) + " " : "";
             return $" - {date}{time} {left}";
         }
-        string heading = $"Codex Usage{(Stale ? " (stale)" : "")}";
-        string basic = $"{heading}\n5h: {Format(FiveHourUsed)}\n7d: {Format(WeeklyUsed)}";
-        string detailed = $"{heading}\n5h: {Format(FiveHourUsed)}{(FiveHourUsed is null ? "" : Reset(FiveHourReset, false))}\n7d: {Format(WeeklyUsed)}{(WeeklyUsed is null ? "" : Reset(WeeklyReset, true))}";
-        // Never let unexpected timestamps overflow the native tooltip buffer.
+        string basic = $"{heading}\n5h: {Format(FiveHourUsed)}\n7d: {Format(WeeklyUsed)}{banked}";
+        string detailed = $"{heading}\n5h: {Format(FiveHourUsed)}{(FiveHourUsed is null ? "" : Reset(FiveHourReset, false))}\n7d: {Format(WeeklyUsed)}{(WeeklyUsed is null ? "" : Reset(WeeklyReset, true))}{banked}";
+        // Drop window timing details for extreme timestamps, preserving usage and banked expirations.
         return detailed.Length <= 127 ? detailed : basic;
     }
 

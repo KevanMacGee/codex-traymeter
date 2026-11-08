@@ -16,11 +16,11 @@ static void Check(bool condition, string name)
 
 var swapped = Parse("""{"rateLimits":{"limitId":"codex","primary":{"windowDurationMins":10080,"usedPercent":71},"secondary":{"windowDurationMins":300,"usedPercent":34}}}""")!;
 Check(swapped.FiveHourUsed == 34 && swapped.WeeklyUsed == 71, "Identify windows by duration, not position");
-Check(swapped.Tooltip(DisplayMode.Remaining) == "Codex Usage\n5h: 66% remaining\n7d: 29% remaining", "Remaining tooltip");
+Check(swapped.Tooltip(DisplayMode.Remaining) == "Codex\n5h: 66% left\n7d: 29% left", "Remaining tooltip");
 Check(swapped.Tooltip(DisplayMode.Used).Contains("5h: 34% used"), "Used tooltip");
 var missing = Parse("""{"rateLimits":{"primary":null,"secondary":{"windowDurationMins":10080,"usedPercent":71}}}""")!;
 Check(missing.Tooltip(DisplayMode.Remaining).Contains("5h: unavailable"), "Missing window");
-Check(new UsageState(-20, 120).Tooltip(DisplayMode.Remaining).Contains("5h: 100% remaining\n7d: 0% remaining"), "Clamp percentages");
+Check(new UsageState(-20, 120).Tooltip(DisplayMode.Remaining).Contains("5h: 100% left\n7d: 0% left"), "Clamp percentages");
 Check(new UsageState(33.5, 70.6).Tooltip(DisplayMode.Used).Contains("5h: 34% used\n7d: 71% used"), "Round percentages");
 Check(Parse("""{"rateLimits":{"limitId":"other","primary":null,"secondary":null}}""") is null, "Ignore other buckets");
 var bucket = Parse("""{"rateLimits":{"limitId":"other"},"rateLimitsByLimitId":{"codex":{"primary":{"windowDurationMins":300,"usedPercent":10},"secondary":null}}}""");
@@ -31,17 +31,17 @@ try { Parse("""{"rateLimits":{"primary":{"windowDurationMins":300,"usedPercent":
 catch { malformed = true; }
 Check(malformed, "Reject malformed data");
 Check((swapped with { Stale = true }).Tooltip(DisplayMode.Remaining).Contains("(stale)"), "Stale tooltip preserves values");
-Check(new UsageState().Tooltip(DisplayMode.Remaining) == "Codex Usage — unavailable", "Initial unavailable state");
+Check(new UsageState().Tooltip(DisplayMode.Remaining) == "Codex — unavailable", "Initial unavailable state");
 Check(new UsageState(100, 100, true).Tooltip(DisplayMode.Remaining).Length <= 127, "Native tooltip length");
 
 var clock = new DateTimeOffset(2026, 10, 12, 19, 11, 0, TimeSpan.Zero);
 var resets = new UsageState(34, 71, FiveHourReset: clock.AddHours(3).AddMinutes(35),
     WeeklyReset: new DateTimeOffset(2026, 10, 14, 8, 58, 0, TimeSpan.Zero));
 Check(resets.Tooltip(DisplayMode.Remaining, clock, TimeZoneInfo.Utc) ==
-    "Codex Usage\n5h: 66% remaining - 10:46pm 03:35 left\n7d: 29% remaining - Oct 14 8:58am 1d 13hrs left", "Reset times and countdowns");
+    "Codex\n5h: 66% left - 10:46pm 03:35 left\n7d: 29% left - 10/14 8:58am 1d 13h left", "Reset times and countdowns");
 Check(resets.Tooltip(DisplayMode.Used, clock.AddMinutes(1), TimeZoneInfo.Utc).Contains("34% used - 10:46pm 03:34 left"), "Countdown advances in used mode");
 Check(resets.Tooltip(DisplayMode.Remaining, clock.AddDays(5), TimeZoneInfo.Utc).Contains("00:00 left") &&
-    resets.Tooltip(DisplayMode.Remaining, clock.AddDays(5), TimeZoneInfo.Utc).Contains("0d 0hrs left"), "Elapsed countdowns never negative");
+    resets.Tooltip(DisplayMode.Remaining, clock.AddDays(5), TimeZoneInfo.Utc).Contains("0d 0h left"), "Elapsed countdowns never negative");
 var zone = TimeZoneInfo.CreateCustomTimeZone("test", TimeSpan.FromHours(-4), "test", "test");
 Check(resets.Tooltip(DisplayMode.Remaining, clock, zone).Contains("6:46pm 03:35 left"), "Local time conversion does not change countdown");
 Check(resets.Tooltip(DisplayMode.Remaining, clock.AddSeconds(1), TimeZoneInfo.Utc).Contains("03:35 left"), "Partial minutes round up");
@@ -51,6 +51,36 @@ var invalidReset = Parse("""{"rateLimits":{"primary":{"windowDurationMins":300,"
 Check(invalidReset.FiveHourUsed == 34 && invalidReset.WeeklyUsed == 71 && invalidReset.FiveHourReset is null && invalidReset.WeeklyReset is null, "Invalid reset timestamps preserve usage");
 Check((resets with { Stale = true, FiveHourUsed = 0, WeeklyUsed = 0 }).Tooltip(DisplayMode.Remaining, clock, TimeZoneInfo.Utc).Length <= 127, "Full stale tooltip fits Windows limit");
 Check((resets with { FiveHourReset = DateTimeOffset.MaxValue, WeeklyReset = DateTimeOffset.MaxValue }).Tooltip(DisplayMode.Remaining, clock, TimeZoneInfo.Utc).Length <= 127, "Extreme timestamps fit Windows limit");
+
+var hover = resets with
+{
+    BankedResetExpirations = new[] { clock.AddDays(5), clock.AddDays(1).AddHours(6).AddMinutes(57),
+        clock.AddHours(3).AddMinutes(2), clock, clock.AddHours(-1) }
+};
+Check(hover.Tooltip(DisplayMode.Remaining, clock, TimeZoneInfo.Utc).EndsWith("\nBanked: 3h, 1d 6h"),
+    "Show only the next two unexpired banked resets in order, with whole hours");
+Check((hover with { BankedResetExpirations = new[] { clock.AddHours(3).AddMinutes(57) } })
+    .Tooltip(DisplayMode.Used, clock, TimeZoneInfo.Utc).EndsWith("\nBanked: 3h"), "Banked hours round down in used mode too");
+Check((hover with { BankedResetExpirations = new[] { clock.AddMinutes(59), clock.AddHours(1) } })
+    .Tooltip(DisplayMode.Remaining, clock, TimeZoneInfo.Utc).EndsWith("\nBanked: <1h, 1h"), "Banked sub-hour and exact-hour formatting");
+Check(!((hover with { BankedResetExpirations = new[] { clock, clock.AddHours(-1) } })
+    .Tooltip(DisplayMode.Remaining, clock, TimeZoneInfo.Utc).Contains("Banked:")), "Hide banked line when all known expirations have passed");
+Check(!swapped.Tooltip(DisplayMode.Remaining).Contains("Banked:"), "Hide banked line when expiration data is unavailable");
+var longest = hover with { Stale = true, FiveHourUsed = 0, WeeklyUsed = 0,
+    FiveHourReset = new DateTimeOffset(2026, 10, 12, 23, 59, 0, TimeSpan.Zero),
+    WeeklyReset = new DateTimeOffset(2026, 10, 19, 23, 59, 0, TimeSpan.Zero),
+    BankedResetExpirations = new[] { clock.AddDays(29).AddHours(23), clock.AddDays(29).AddHours(23) } };
+string fullHover = longest.Tooltip(DisplayMode.Remaining, clock, TimeZoneInfo.Utc);
+Check(fullHover.Length <= 127 && fullHover.Contains("04:48 left") && fullHover.Contains("10/19 11:59pm 7d 4h left") &&
+    fullHover.EndsWith("Banked: 29d 23h, 29d 23h"), "Long stale tooltip retains all details within Windows limit");
+var extreme = longest with { FiveHourReset = DateTimeOffset.MaxValue, WeeklyReset = DateTimeOffset.MaxValue,
+    BankedResetExpirations = new[] { DateTimeOffset.MaxValue, DateTimeOffset.MaxValue } };
+string fallback = extreme.Tooltip(DisplayMode.Remaining, clock, TimeZoneInfo.Utc);
+Check(fallback.Length <= 127 && fallback.Contains("5h: 100% left\n7d: 100% left\nBanked:"),
+    "Extreme timestamps fall back without losing usage or banked expirations");
+Check((new UsageState { BankedResetExpirations = new[] { clock.AddMinutes(30) } })
+    .Tooltip(DisplayMode.Remaining, clock, TimeZoneInfo.Utc) == "Codex — unavailable\nBanked: <1h",
+    "Known banked expirations remain visible when window usage is unavailable");
 
 Check(ResetIconState.Select(null, clock) == ResetIconColor.Normal, "No banked reset uses normal icon");
 Check(ResetIconState.Select(Array.Empty<DateTimeOffset>(), clock) == ResetIconColor.Normal, "No available banked resets use normal icon");

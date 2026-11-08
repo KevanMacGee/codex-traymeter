@@ -15,12 +15,17 @@ There is no main window, no dashboard, and no notifications. It is meant to be m
 Hover over the tray icon to see something like:
 
 ```text
-Codex Usage
-5h: 66% remaining - 10:46pm 03:35 left
-7d: 29% remaining - Oct 13 5:58pm 1d 13hrs left
+Codex
+5h: 66% left - 10:46pm 03:35 left
+7d: 29% left - 10/13 5:58pm 1d 13h left
+Banked: 3h, 1d 6h
 ```
 
 By default, TrayMeter shows how much usage you have **remaining**. You can switch it to show how much has been **used** instead.
+
+**Banked** shows time until the next two available banked resets expire, soonest first. It appears when usable, unexpired expiration data is available. Banked times use whole hours rounded down, with `<1h` for less than one hour. Only the 5-hour window countdown includes minutes. Dates use month/day format.
+
+The native tooltip has a 127-character limit. If unusually large timestamps would exceed it, TrayMeter omits the window reset times and countdowns while keeping usage percentages and banked expirations.
 
 The tray icon also changes color when your soonest-expiring available banked reset gets close to expiring:
 
