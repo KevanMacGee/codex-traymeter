@@ -2,11 +2,13 @@
 
 # Codex TrayMeter
 
-[Download the latest published release for Windows](https://github.com/KevanMacGee/codex-traymeter/releases/latest/download/CodexTraymeter.exe). The auto-use option described here requires a build that includes this change.
+[Download the latest published release for Windows](https://github.com/KevanMacGee/codex-traymeter/releases/latest/download/CodexTraymeter.exe). 
 
 Codex TrayMeter is a small Windows tray utility that makes your Codex usage limits easy to check.
 
 It runs quietly in the Windows notification area. Hover over its icon to see your current **5-hour** and **7-day** Codex limits, including when they reset. No need to open Codex or click through its menus just to check your usage.
+
+There is also the option to have the app auto-claim banked resets 30 minutes before they expire. This is experimental and all tests pass but I have not gotten to a banked reset yet to see it in action live. 
 
 There is no main window, no dashboard, and no notifications. It is meant to be minimal and utilitarian.
 
