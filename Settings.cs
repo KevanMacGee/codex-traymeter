@@ -6,8 +6,10 @@ internal enum DisplayMode { Remaining, Used }
 
 internal readonly record struct Settings(DisplayMode Display, bool AutoUseBankedReset)
 {
-    private static readonly string FilePath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CodexTraymeter", "settings.json");
+    private static readonly string DataDirectory = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CodexTraymeter");
+    private static readonly string FilePath = Path.Combine(DataDirectory, "settings.json");
+    internal static readonly string ResetGuardPath = Path.Combine(DataDirectory, "reset-guard.json");
 
     public static Settings Load()
     {

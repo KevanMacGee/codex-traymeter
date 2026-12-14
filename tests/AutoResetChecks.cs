@@ -5,6 +5,13 @@ internal static class AutoResetChecks
 {
     public static async Task RunAsync(Action<bool, string> check, DateTimeOffset now)
     {
+        var temp = Directory.CreateTempSubdirectory("TrayMeter-checks-");
+        try { await RunIsolatedAsync(check, now, temp.FullName); }
+        finally { temp.Delete(recursive: true); }
+    }
+
+    private static async Task RunIsolatedAsync(Action<bool, string> check, DateTimeOffset now, string folder)
+    {
         var legacy = Settings.Parse("""{"display":"Used"}""");
         check(legacy == new Settings(DisplayMode.Used, false), "Existing settings keep display and default auto-use to off");
         check(!Settings.Parse("""{"display":"Remaining","autoUseBankedReset":"true"}""").AutoUseBankedReset,
@@ -15,7 +22,8 @@ internal static class AutoResetChecks
         var soon = new BankedReset("soon", now.AddMinutes(30));
         var later = new BankedReset("later", now.AddMinutes(31));
         var usage = new UsageState(10, 71) { BankedResets = [later, soon, new("old", now)] };
-        var auto = new AutoReset();
+        string Guard(string name) => Path.Combine(folder, name + ".json");
+        var auto = new AutoReset(Guard("success"));
         const string read = "account/rateLimits/read";
         const string consume = "account/rateLimitResetCredit/consume";
         Task<JsonElement> Never(string method, object? _) => throw new Exception($"Unexpected request: {method}");
@@ -23,6 +31,7 @@ internal static class AutoResetChecks
             check(!await auto.TryUseAsync(state, now, Never), reason);
 
         await Skip(usage, "Auto-use starts off");
+        check(!Directory.EnumerateFileSystemEntries(folder).Any(), "Disabled auto-use writes no guard files");
         check(auto.PollDelay(usage, now) == TimeSpan.FromMinutes(2), "Keep the normal timer while disabled");
         auto.Enabled = true;
         check(auto.PollDelay(usage, now.AddSeconds(-1)) == TimeSpan.FromSeconds(1),
@@ -53,7 +62,16 @@ internal static class AutoResetChecks
         check(!await auto.TryUseAsync(usage with { BankedResets = [later] }, now.AddMinutes(3), Never),
             "Do not chain a second reset while usage catches up");
 
-        auto = new AutoReset { Enabled = true };
+        var onlyLater = usage with { BankedResets = [later] };
+        auto = new AutoReset(Guard("success")) { Enabled = true };
+        check(!await auto.TryUseAsync(onlyLater, now.AddMinutes(4), Never),
+            "Restart after confirmation cannot spend a second credit when usage lags");
+        check(!await auto.TryUseAsync(usage, now.AddMinutes(5), Never),
+            "Restart after confirmation suppresses the original credit too");
+        check(await auto.TryUseAsync(onlyLater, now.AddMinutes(30), (m,p) => Answer(m,p,"reset")) &&
+            sent.GetProperty("creditId").GetString() == "later", "A later eligible reset works after the hold");
+
+        auto = new AutoReset(Guard("timeout")) { Enabled = true };
         var fiveOnly = usage with { FiveHourUsed = 21, WeeklyUsed = null };
         check(!await auto.TryUseAsync(fiveOnly, now.AddMinutes(5), (m, p) => Answer(m, p, "nothingToReset")),
             "Inside the window, respect Codex declining a reset");
@@ -71,12 +89,49 @@ internal static class AutoResetChecks
         }
         catch (TimeoutException) { timedOut = true; }
         check(timedOut && sent.GetProperty("idempotencyKey").GetString() == key, "Timed-out request retains its key");
-        auto = new AutoReset { Enabled = true };
-        check(await auto.TryUseAsync(fiveOnly, now.AddMinutes(11), (m, p) => Answer(m, p, "alreadyRedeemed")) &&
+        check(!await auto.TryUseAsync(onlyLater, now.AddMinutes(13), Never),
+            "Lost confirmation cannot switch credits when the first credit disappears");
+        auto = new AutoReset(Guard("timeout")) { Enabled = true };
+        check(!await auto.TryUseAsync(onlyLater, now.AddMinutes(14), Never),
+            "Lost confirmation followed by restart cannot switch credits either");
+        check(await auto.TryUseAsync(fiveOnly, now.AddMinutes(15), (m, p) => Answer(m, p, "alreadyRedeemed")) &&
             sent.GetProperty("idempotencyKey").GetString() == key, "Recognize success after restart with the same key");
 
+        // Simulate a crash between dispatch and response, including a first reset about to expire.
+        var crashFile = Guard("inflight");
+        var expiring = usage with { BankedResets = [new("private-credit-id", now.AddSeconds(20)), later] };
+        auto = new AutoReset(crashFile) { Enabled = true };
+        var response = new TaskCompletionSource<JsonElement>();
+        var pendingUse = auto.TryUseAsync(expiring, now, (m,p) =>
+        {
+            check(File.Exists(crashFile) && !File.ReadAllText(crashFile).Contains("private-credit-id"),
+                "Reservation is durable before dispatch and contains no raw credit ID");
+            return response.Task;
+        });
+        var restarted = new AutoReset(crashFile) { Enabled = true };
+        check(!await restarted.TryUseAsync(expiring, now.AddSeconds(5), Never),
+            "Restart cannot bypass the two-minute retry interval");
+        check(!await restarted.TryUseAsync(onlyLater, now.AddMinutes(3), Never),
+            "First credit expiring does not lift the protection on another credit");
+        response.SetResult(JsonSerializer.SerializeToElement(new { outcome = "reset" }));
+        await pendingUse;
+        check(!await restarted.TryUseAsync(onlyLater, now.AddMinutes(4), Never),
+            "A short-lived first credit still protects the second after success");
+
+        File.WriteAllText(Guard("broken"), "{");
+        auto = new AutoReset(Guard("broken")) { Enabled = true };
+        await Skip(usage, "Unreadable guard prevents redemption");
+        check(File.ReadAllText(Guard("broken")) == "{", "An unreadable guard is not discarded");
+        auto = new AutoReset(Path.Combine(Guard("broken"), "unwritable.json")) { Enabled = true };
+        await Skip(usage, "An unwritable guard prevents redemption");
+        using (File.Open(Guard("blocked") + ".lock", FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
+        {
+            auto = new AutoReset(Guard("blocked")) { Enabled = true };
+            await Skip(usage, "Concurrent access to a locked guard prevents redemption");
+        }
+
         // Exercise the same full-read path as the tray, with a fake local server only.
-        using var service = new CodexUsageService();
+        using var service = new CodexUsageService { AutoUse = new AutoReset(Guard("service")) };
         var calls = new List<string>();
         var expiresAt = DateTimeOffset.UtcNow.AddMinutes(12).ToUnixTimeSeconds();
         object Credit(string id, string status = "available", string resetType = "codexRateLimits") =>

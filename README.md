@@ -56,7 +56,9 @@ If a reset expires at 10 pm, TrayMeter checks at 9:30 pm. If you start TrayMeter
 
 TrayMeter requests a fresh reading and targets the earliest available Codex reset by ID. It skips expired resets and never buys one. It waits until at least one of the 5-hour or weekly allowances has **less than 80% left** and checks again on later refreshes until expiry. Codex decides whether to apply the reset. [OpenAI explains eligibility and how resets can change your next refresh time.](https://help.openai.com/en/articles/20001498-how-resets-work-in-codex)
 
-After a successful reset, TrayMeter refreshes the display and waits until at least the original expiration time before attempting another reset. Hover over the menu item to see the last attempt in this session. You can also check **Settings → Usage & billing → Usage limit resets → History** in the desktop app.
+Before sending a request, TrayMeter saves a record of the attempt. For 30 minutes after each attempt it will not automatically use a different reset, even if you restart TrayMeter or Codex loses the reply. Until Codex confirms success, TrayMeter can retry the same available reset with the same request key at most once every two minutes. After confirmation, it refreshes the display and pauses all auto-use for the rest of the hold. A second reset that expires during the hold may go unused.
+
+The hold applies to this Windows user profile on this PC, including if you switch Codex accounts. It cannot coordinate with other PCs or prevent you from using a reset manually. If TrayMeter cannot read or save its guard file, it skips automatic redemption and continues showing usage. Hover over the menu item for status or check **Settings → Usage & billing → Usage limit resets → History** in the desktop app.
 
 ## Requirements
 
@@ -147,7 +149,7 @@ It tracks the normal:
 
 It refreshes automatically every two minutes and also listens for Codex rate-limit updates. Reset countdowns are updated locally between refreshes.
 
-TrayMeter saves your display mode and auto-use preference locally. It keeps usage values and reset IDs in memory only.
+TrayMeter saves your display mode and auto-use preference locally. The file `%LOCALAPPDATA%\CodexTraymeter\reset-guard.json` holds the latest attempt time, a key derived from the reset ID and whether success was confirmed. TrayMeter keeps usage values and raw reset IDs in memory only.
 
 ❗TrayMeter does not include analytics or telemetry.
 

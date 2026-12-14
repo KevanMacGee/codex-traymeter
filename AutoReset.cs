@@ -4,11 +4,13 @@ using System.Text.Json;
 
 namespace CodexTraymeter;
 
-internal sealed class AutoReset
+internal sealed class AutoReset(string guardPath)
 {
     private static readonly TimeSpan LeadTime = TimeSpan.FromMinutes(30);
     private static readonly TimeSpan PollInterval = TimeSpan.FromMinutes(2);
-    private DateTimeOffset nextAttempt;
+    private static readonly TimeSpan HoldAfterAttempt = TimeSpan.FromMinutes(30);
+    private sealed record Attempt(Guid Key, DateTimeOffset StartedUtc,
+        [property: System.Text.Json.Serialization.JsonRequired] bool Confirmed);
 
     public bool Enabled { get; set; }
     public string? LastResult { get; private set; }
@@ -30,7 +32,7 @@ internal sealed class AutoReset
     public async Task<bool> TryUseAsync(UsageState fresh, DateTimeOffset now,
         Func<string, object?, Task<JsonElement>> request)
     {
-        if (!Enabled || fresh.Stale || now < nextAttempt || fresh.BankedResets is not { Count: > 0 } credits)
+        if (!Enabled || fresh.Stale || fresh.BankedResets is not { Count: > 0 } credits)
             return false;
 
         // At least one covered window must have less than 80% remaining.
@@ -41,8 +43,11 @@ internal sealed class AutoReset
         if (target is null || target.ExpiresAt - now > LeadTime || string.IsNullOrWhiteSpace(target.Id) ||
             credits.Count(c => c.Id == target.Id) != 1) return false;
 
+        // Persist the reservation BEFORE sending. A disconnect can hide a successful reset.
+        var attempt = new Attempt(AttemptKey(target.Id), now, false);
+        if (!TryRecord(attempt)) return false;
+
         // Never omit creditId. Otherwise Codex can select a different, longer-lived reset.
-        nextAttempt = now + PollInterval;
         string time = now.ToLocalTime().ToString("g");
         LastResult = "Checking whether Codex applied the reset…";
         try
@@ -50,15 +55,15 @@ internal sealed class AutoReset
             var result = await request("account/rateLimitResetCredit/consume", new
             {
                 creditId = target.Id,
-                idempotencyKey = AttemptKey(target.Id)
+                idempotencyKey = attempt.Key.ToString()
             });
             switch (result.GetProperty("outcome").GetString())
             {
                 case "reset":
                 case "alreadyRedeemed":
-                    // Allow usage and the credit list to catch up. Do not chain overlapping resets.
-                    if (target.ExpiresAt > nextAttempt) nextAttempt = target.ExpiresAt;
-                    LastResult = $"{time} — Banked reset applied.";
+                    LastResult = TryRecord(attempt with { Confirmed = true })
+                        ? $"{time} — Banked reset applied."
+                        : $"{time} — Reset applied. Could not save confirmation.";
                     return true;
                 case "noCredit":
                     LastResult = $"{time} — The selected reset is no longer available.";
@@ -77,12 +82,64 @@ internal sealed class AutoReset
         }
     }
 
+    // Serialize the check and write across processes sharing a Windows profile.
+    // Keep the previous file intact until the new one has been flushed.
+    private bool TryRecord(Attempt attempt)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(guardPath)!);
+            using var gate = new FileStream(guardPath + ".lock", FileMode.OpenOrCreate,
+                FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose);
+            Attempt? previous = null;
+            try
+            {
+                previous = JsonSerializer.Deserialize<Attempt>(File.ReadAllText(guardPath));
+                if (previous is null || previous.Key == Guid.Empty || previous.StartedUtc == default)
+                    throw new JsonException("Invalid reset guard.");
+            }
+            catch (FileNotFoundException) { } // First attempt on this profile.
+
+            if (attempt.Confirmed)
+            {
+                // A late response must never overwrite a newer reservation.
+                if (previous != (attempt with { Confirmed = false })) return false;
+            }
+            else if (previous is not null)
+            {
+                var elapsed = attempt.StartedUtc - previous.StartedUtc;
+                bool retry = !previous.Confirmed && previous.Key == attempt.Key && elapsed >= PollInterval;
+                if (elapsed < HoldAfterAttempt && !retry)
+                {
+                    LastResult ??= previous.Confirmed
+                        ? "A recent reset was confirmed. Waiting before another auto-use."
+                        : "A recent reset attempt is unconfirmed. Check Usage history in Codex.";
+                    return false;
+                }
+            }
+
+            string temp = guardPath + ".tmp";
+            using (var file = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                JsonSerializer.Serialize(file, attempt);
+                file.Flush(flushToDisk: true);
+            }
+            File.Move(temp, guardPath, overwrite: true);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            LastResult = "Auto-use paused. Cannot read or save the reset guard.";
+            return false;
+        }
+    }
+
     // A name-based UUID (v8) makes retries of this exact credit safe even after a restart.
-    private static string AttemptKey(string id)
+    private static Guid AttemptKey(string id)
     {
         byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes("CodexTraymeter/auto-reset/" + id));
         hash[6] = (byte)((hash[6] & 0x0f) | 0x80);
         hash[8] = (byte)((hash[8] & 0x3f) | 0x80);
-        return new Guid(hash.AsSpan(0, 16), bigEndian: true).ToString();
+        return new Guid(hash.AsSpan(0, 16), bigEndian: true);
     }
 }

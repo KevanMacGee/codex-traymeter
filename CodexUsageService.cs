@@ -12,7 +12,7 @@ internal sealed class CodexUsageService : IDisposable
     private UsageState state = new();
     private bool disposed;
     public event Action<UsageState>? Changed;
-    public AutoReset AutoUse { get; } = new();
+    public AutoReset AutoUse { get; init; } = new(Settings.ResetGuardPath);
 
     public TimeSpan PollDelay
     {
