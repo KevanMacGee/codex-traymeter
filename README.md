@@ -1,4 +1,4 @@
-![Screenshot](Screenshot%202026-09-16%20202902.png)
+![Screenshot](Screenshot%202026-12-14%20004259.png)
 
 # Codex TrayMeter
 
@@ -11,6 +11,10 @@ It runs quietly in the Windows notification area. Hover over its icon to see you
 There is also the option to have the app auto-claim banked resets 30 minutes before they expire. This is experimental and all tests pass but I have not gotten to a banked reset yet to see it in action live. 
 
 There is no main window, no dashboard, and no notifications. It is meant to be minimal and utilitarian.
+
+![Screenshot](Screenshot%202026-12-14%20005041.png)
+
+*Right-click menu*
 
 ## What it shows
 
@@ -45,10 +49,6 @@ Right-click the tray icon for:
 - **Start with Windows**
 - **Refresh**
 - **Exit**
-
-![Screenshot](Screenshot%202026-09-17%20123118.png)
-
-*Original right-click menu*
 
 ## Auto-use banked resets
 
