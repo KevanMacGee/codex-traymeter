@@ -45,6 +45,7 @@ internal static class AutoResetChecks
         await Skip(usage with { FiveHourUsed = 20, WeeklyUsed = 20 }, "Exactly 80% remaining is ineligible");
         await Skip(usage with { FiveHourUsed = null, WeeklyUsed = null }, "No usage windows cannot trigger a reset");
         await Skip(usage with { WeeklyUsed = 101 }, "Invalid percentage cannot trigger a reset");
+        check(!auto.HasWarning(now), "Skipped attempts do not warn");
 
         JsonElement sent = default;
         Task<JsonElement> Answer(string method, object? args, string outcome)
@@ -75,9 +76,19 @@ internal static class AutoResetChecks
         var fiveOnly = usage with { FiveHourUsed = 21, WeeklyUsed = null };
         check(!await auto.TryUseAsync(fiveOnly, now.AddMinutes(5), (m, p) => Answer(m, p, "nothingToReset")),
             "Inside the window, respect Codex declining a reset");
+        check(auto.HasWarning(now.AddMinutes(5)) && !auto.HasWarning(soon.ExpiresAt),
+            "A declined attempt warns until the targeted reset expires");
         check(!await auto.TryUseAsync(fiveOnly, now.AddMinutes(6), Never), "Manual refresh does not hammer Codex");
+        check(auto.HasWarning(now.AddMinutes(6)), "Waiting to retry keeps the warning");
+        await auto.TryUseAsync(onlyLater, now.AddMinutes(6), Never);
+        check(!auto.HasWarning(now.AddMinutes(6)), "Removing the failed reset clears its warning even with another banked");
         check(await auto.TryUseAsync(fiveOnly, now.AddMinutes(7), (m, p) => Answer(m, p, "noCredit")),
             "Re-read after a credit disappears without falling back to another one");
+        check(auto.HasWarning(now.AddMinutes(7)), "An unavailable credit warns after a redemption request");
+        auto.Enabled = false;
+        check(!auto.HasWarning(now.AddMinutes(7)), "Disabling auto-use hides the warning");
+        auto.Enabled = true;
+        await auto.TryUseAsync(onlyLater, now.AddMinutes(8), Never);
         bool timedOut = false;
         try
         {
@@ -89,6 +100,7 @@ internal static class AutoResetChecks
         }
         catch (TimeoutException) { timedOut = true; }
         check(timedOut && sent.GetProperty("idempotencyKey").GetString() == key, "Timed-out request retains its key");
+        check(auto.HasWarning(now.AddMinutes(10)), "An unconfirmed redemption warns");
         check(!await auto.TryUseAsync(onlyLater, now.AddMinutes(13), Never),
             "Lost confirmation cannot switch credits when the first credit disappears");
         auto = new AutoReset(Guard("timeout")) { Enabled = true };
@@ -128,7 +140,13 @@ internal static class AutoResetChecks
         {
             auto = new AutoReset(Guard("blocked")) { Enabled = true };
             await Skip(usage, "Concurrent access to a locked guard prevents redemption");
+            check(!auto.HasWarning(now), "A blocked guard does not report a failed request");
         }
+
+        auto = new AutoReset(Guard("retry")) { Enabled = true };
+        await auto.TryUseAsync(usage, now, (m, p) => Answer(m, p, "nothingToReset"));
+        await auto.TryUseAsync(usage, now.AddMinutes(2), (m, p) => Answer(m, p, "reset"));
+        check(!auto.HasWarning(now.AddMinutes(2)), "A successful retry clears the warning immediately");
 
         // Exercise the same full-read path as the tray, with a fake local server only.
         using var service = new CodexUsageService { AutoUse = new AutoReset(Guard("service")) };

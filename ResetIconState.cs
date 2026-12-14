@@ -5,7 +5,8 @@ internal enum ResetIconColor
     Normal,
     Green,
     Yellow,
-    Red
+    Red,
+    Warning
 }
 
 internal static class ResetIconState

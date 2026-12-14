@@ -72,6 +72,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         bool saved = updated.Save();
         if (saved || !updated.AutoUseBankedReset) settings = updated;
         autoUse.Checked = service.AutoUse.Enabled = settings.AutoUseBankedReset;
+        UpdateTrayIcon();
         if (!saved)
         {
             MessageBox.Show("Auto-use is off for this session. TrayMeter could not save the change. Check the setting after restarting.",
@@ -98,7 +99,10 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     private void UpdateTrayIcon()
     {
-        ResetIconColor next = ResetIconState.Select(state.BankedResetExpirations, DateTimeOffset.UtcNow);
+        var now = DateTimeOffset.UtcNow;
+        ResetIconColor next = service.AutoUse.HasWarning(now)
+            ? ResetIconColor.Warning
+            : ResetIconState.Select(state.BankedResetExpirations, now);
         if (next == iconColor) return;
         tray.Icon = iconVariants.Get(next);
         iconColor = next;
@@ -114,6 +118,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         {
             if (!exiting)
             {
+                UpdateTrayIcon();
                 refresh.Enabled = true;
                 timer.Interval = Math.Max(1000, (int)Math.Ceiling(service.PollDelay.TotalMilliseconds));
                 timer.Start();

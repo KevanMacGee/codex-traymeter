@@ -11,9 +11,11 @@ internal sealed class AutoReset(string guardPath)
     private static readonly TimeSpan HoldAfterAttempt = TimeSpan.FromMinutes(30);
     private sealed record Attempt(Guid Key, DateTimeOffset StartedUtc,
         [property: System.Text.Json.Serialization.JsonRequired] bool Confirmed);
+    private BankedReset? failedReset;
 
     public bool Enabled { get; set; }
     public string? LastResult { get; private set; }
+    public bool HasWarning(DateTimeOffset now) => Enabled && failedReset?.ExpiresAt > now;
 
     // Cached times can bring a read forward, but only a fresh full read can spend a credit.
     public TimeSpan PollDelay(UsageState state, DateTimeOffset now)
@@ -32,8 +34,11 @@ internal sealed class AutoReset(string guardPath)
     public async Task<bool> TryUseAsync(UsageState fresh, DateTimeOffset now,
         Func<string, object?, Task<JsonElement>> request)
     {
-        if (!Enabled || fresh.Stale || fresh.BankedResets is not { Count: > 0 } credits)
-            return false;
+        if (!Enabled || fresh.Stale || fresh.BankedResets is not { } credits) return false;
+
+        // A later full read can show that the user handled the reset manually.
+        if (failedReset is { } failed && !credits.Any(c => c.Id == failed.Id)) failedReset = null;
+        if (credits.Count == 0) return false;
 
         // At least one covered window must have less than 80% remaining.
         if (fresh.FiveHourUsed is not (> 20 and <= 100) && fresh.WeeklyUsed is not (> 20 and <= 100))
@@ -61,14 +66,17 @@ internal sealed class AutoReset(string guardPath)
             {
                 case "reset":
                 case "alreadyRedeemed":
+                    failedReset = null;
                     LastResult = TryRecord(attempt with { Confirmed = true })
                         ? $"{time} — Banked reset applied."
                         : $"{time} — Reset applied. Could not save confirmation.";
                     return true;
                 case "noCredit":
+                    failedReset = target;
                     LastResult = $"{time} — The selected reset is no longer available.";
                     return true;
                 case "nothingToReset":
+                    failedReset = target;
                     LastResult = $"{time} — Codex reported no eligible usage window.";
                     return false;
                 default:
@@ -77,6 +85,7 @@ internal sealed class AutoReset(string guardPath)
         }
         catch
         {
+            failedReset = target;
             LastResult = $"{time} — Reset unconfirmed. Check Usage history in Codex.";
             throw;
         }
