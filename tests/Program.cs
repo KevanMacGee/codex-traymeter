@@ -52,33 +52,36 @@ Check(invalidReset.FiveHourUsed == 34 && invalidReset.WeeklyUsed == 71 && invali
 Check((resets with { Stale = true, FiveHourUsed = 0, WeeklyUsed = 0 }).Tooltip(DisplayMode.Remaining, clock, TimeZoneInfo.Utc).Length <= 127, "Full stale tooltip fits Windows limit");
 Check((resets with { FiveHourReset = DateTimeOffset.MaxValue, WeeklyReset = DateTimeOffset.MaxValue }).Tooltip(DisplayMode.Remaining, clock, TimeZoneInfo.Utc).Length <= 127, "Extreme timestamps fit Windows limit");
 
+static BankedReset[] Expirations(params DateTimeOffset[] times) =>
+    times.Select(time => new BankedReset(null, time)).ToArray();
+
 var hover = resets with
 {
-    BankedResetExpirations = new[] { clock.AddDays(5), clock.AddDays(1).AddHours(6).AddMinutes(57),
-        clock.AddHours(3).AddMinutes(2), clock, clock.AddHours(-1) }
+    BankedResets = Expirations(clock.AddDays(5), clock.AddDays(1).AddHours(6).AddMinutes(57),
+        clock.AddHours(3).AddMinutes(2), clock, clock.AddHours(-1))
 };
 Check(hover.Tooltip(DisplayMode.Remaining, clock, TimeZoneInfo.Utc).EndsWith("\nBanked: 3h, 1d 6h"),
     "Show only the next two unexpired banked resets in order, with whole hours");
-Check((hover with { BankedResetExpirations = new[] { clock.AddHours(3).AddMinutes(57) } })
+Check((hover with { BankedResets = Expirations(clock.AddHours(3).AddMinutes(57)) })
     .Tooltip(DisplayMode.Used, clock, TimeZoneInfo.Utc).EndsWith("\nBanked: 3h"), "Banked hours round down in used mode too");
-Check((hover with { BankedResetExpirations = new[] { clock.AddMinutes(59), clock.AddHours(1) } })
+Check((hover with { BankedResets = Expirations(clock.AddMinutes(59), clock.AddHours(1)) })
     .Tooltip(DisplayMode.Remaining, clock, TimeZoneInfo.Utc).EndsWith("\nBanked: <1h, 1h"), "Banked sub-hour and exact-hour formatting");
-Check(!((hover with { BankedResetExpirations = new[] { clock, clock.AddHours(-1) } })
+Check(!((hover with { BankedResets = Expirations(clock, clock.AddHours(-1)) })
     .Tooltip(DisplayMode.Remaining, clock, TimeZoneInfo.Utc).Contains("Banked:")), "Hide banked line when all known expirations have passed");
 Check(!swapped.Tooltip(DisplayMode.Remaining).Contains("Banked:"), "Hide banked line when expiration data is unavailable");
 var longest = hover with { Stale = true, FiveHourUsed = 0, WeeklyUsed = 0,
     FiveHourReset = new DateTimeOffset(2026, 10, 12, 23, 59, 0, TimeSpan.Zero),
     WeeklyReset = new DateTimeOffset(2026, 10, 19, 23, 59, 0, TimeSpan.Zero),
-    BankedResetExpirations = new[] { clock.AddDays(29).AddHours(23), clock.AddDays(29).AddHours(23) } };
+    BankedResets = Expirations(clock.AddDays(29).AddHours(23), clock.AddDays(29).AddHours(23)) };
 string fullHover = longest.Tooltip(DisplayMode.Remaining, clock, TimeZoneInfo.Utc);
 Check(fullHover.Length <= 127 && fullHover.Contains("04:48 left") && fullHover.Contains("10/19 11:59pm 7d 4h left") &&
     fullHover.EndsWith("Banked: 29d 23h, 29d 23h"), "Long stale tooltip retains all details within Windows limit");
 var extreme = longest with { FiveHourReset = DateTimeOffset.MaxValue, WeeklyReset = DateTimeOffset.MaxValue,
-    BankedResetExpirations = new[] { DateTimeOffset.MaxValue, DateTimeOffset.MaxValue } };
+    BankedResets = Expirations(DateTimeOffset.MaxValue, DateTimeOffset.MaxValue) };
 string fallback = extreme.Tooltip(DisplayMode.Remaining, clock, TimeZoneInfo.Utc);
 Check(fallback.Length <= 127 && fallback.Contains("5h: 100% left\n7d: 100% left\nBanked:"),
     "Extreme timestamps fall back without losing usage or banked expirations");
-Check((new UsageState { BankedResetExpirations = new[] { clock.AddMinutes(30) } })
+Check((new UsageState { BankedResets = Expirations(clock.AddMinutes(30)) })
     .Tooltip(DisplayMode.Remaining, clock, TimeZoneInfo.Utc) == "Codex — unavailable\nBanked: <1h",
     "Known banked expirations remain visible when window usage is unavailable");
 
@@ -117,16 +120,18 @@ var bankedJson = JsonSerializer.Serialize(new
     }
 });
 var bankedResets = Parse(bankedJson)!;
-Check(bankedResets.BankedResetExpirations?.Count == 2, "Parse only available Codex reset expirations");
+Check(bankedResets.BankedResets?.Count == 2, "Parse only available Codex reset expirations");
 Check(ResetIconState.Select(bankedResets.BankedResetExpirations, clock) == ResetIconColor.Yellow,
     "Select the soonest parsed banked reset expiration");
 var noExpiry = Parse("""{"rateLimits":{"primary":{"windowDurationMins":300,"usedPercent":34}},"rateLimitResetCredits":{"availableCount":1,"credits":[{"id":"no-expiry","resetType":"codexRateLimits","status":"available","expiresAt":null}]}}""")!;
-Check(noExpiry.BankedResetExpirations?.Count == 0 &&
+Check(noExpiry.BankedResets?.Count == 0 &&
     ResetIconState.Select(noExpiry.BankedResetExpirations, clock) == ResetIconColor.Normal,
     "Missing banked reset expiration uses normal icon");
 var staleBankedResets = bankedResets with { Stale = true };
 Check(ResetIconState.Select(staleBankedResets.BankedResetExpirations, clock) == ResetIconColor.Yellow,
     "Stale usage refresh preserves the last known banked reset expiration");
+
+await AutoResetChecks.RunAsync(Check, clock);
 
 if (args.Contains("--live"))
 {

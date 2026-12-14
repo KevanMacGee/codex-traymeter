@@ -3,10 +3,13 @@ using System.Globalization;
 
 namespace CodexTraymeter;
 
+internal sealed record BankedReset(string? Id, DateTimeOffset ExpiresAt);
+
 internal sealed record UsageState(double? FiveHourUsed = null, double? WeeklyUsed = null, bool Stale = false,
     DateTimeOffset? FiveHourReset = null, DateTimeOffset? WeeklyReset = null)
 {
-    public IReadOnlyList<DateTimeOffset>? BankedResetExpirations { get; init; }
+    public IReadOnlyList<BankedReset>? BankedResets { get; init; }
+    public IEnumerable<DateTimeOffset>? BankedResetExpirations => BankedResets?.Select(reset => reset.ExpiresAt);
 
     public string Tooltip(DisplayMode mode, DateTimeOffset? now = null, TimeZoneInfo? timeZone = null)
     {
@@ -81,20 +84,23 @@ internal sealed record UsageState(double? FiveHourUsed = null, double? WeeklyUse
         if (!hasWindowFields) throw new JsonException("Missing windows.");
         return new UsageState(five, week, FiveHourReset: fiveReset, WeeklyReset: weekReset)
         {
-            BankedResetExpirations = ParseBankedResetExpirations(payload)
+            BankedResets = ParseBankedResets(payload)
         };
     }
 
-    private static IReadOnlyList<DateTimeOffset>? ParseBankedResetExpirations(JsonElement payload)
+    private static IReadOnlyList<BankedReset>? ParseBankedResets(JsonElement payload)
     {
         // Rate-limit update notifications are sparse and omit this full-read-only detail.
         if (!payload.TryGetProperty("rateLimitResetCredits", out var summary)) return null;
         if (summary.ValueKind != JsonValueKind.Object ||
             !summary.TryGetProperty("credits", out var credits) ||
             credits.ValueKind != JsonValueKind.Array)
-            return Array.Empty<DateTimeOffset>();
+            return Array.Empty<BankedReset>();
 
-        var expirations = new List<DateTimeOffset>();
+        // Expirations are still useful for display when the server can't identify a credit.
+        bool hasAvailable = summary.TryGetProperty("availableCount", out var count) &&
+            count.ValueKind == JsonValueKind.Number && count.TryGetInt64(out long available) && available > 0;
+        var resets = new List<BankedReset>();
         foreach (var credit in credits.EnumerateArray())
         {
             if (credit.ValueKind != JsonValueKind.Object ||
@@ -106,9 +112,11 @@ internal sealed record UsageState(double? FiveHourUsed = null, double? WeeklyUse
                 timestamp.ValueKind != JsonValueKind.Number || !timestamp.TryGetInt64(out long seconds))
                 continue;
 
-            try { expirations.Add(DateTimeOffset.FromUnixTimeSeconds(seconds)); }
+            string? id = hasAvailable && credit.TryGetProperty("id", out var identifier) &&
+                identifier.ValueKind == JsonValueKind.String ? identifier.GetString() : null;
+            try { resets.Add(new BankedReset(id, DateTimeOffset.FromUnixTimeSeconds(seconds))); }
             catch (ArgumentOutOfRangeException) { /* Ignore invalid timestamps. */ }
         }
-        return expirations;
+        return resets;
     }
 }

@@ -12,6 +12,12 @@ internal sealed class CodexUsageService : IDisposable
     private UsageState state = new();
     private bool disposed;
     public event Action<UsageState>? Changed;
+    public AutoReset AutoUse { get; } = new();
+
+    public TimeSpan PollDelay
+    {
+        get { lock (sync) return AutoUse.PollDelay(state, DateTimeOffset.UtcNow); }
+    }
 
     public async Task RefreshAsync()
     {
@@ -41,7 +47,7 @@ internal sealed class CodexUsageService : IDisposable
                 await current.SendAsync(new { method = "initialized" });
                 current.Initialized = true;
             }
-            Apply(await current.RequestAsync("account/rateLimits/read", null));
+            await RefreshUsageAsync(current.RequestAsync);
         }
         catch
         {
@@ -54,6 +60,14 @@ internal sealed class CodexUsageService : IDisposable
         finally { refreshGate.Release(); }
     }
 
+    internal async Task RefreshUsageAsync(Func<string, object?, Task<JsonElement>> request)
+    {
+        const string read = "account/rateLimits/read";
+        var fresh = Apply(await request(read, null));
+        if (fresh is not null && await AutoUse.TryUseAsync(fresh, DateTimeOffset.UtcNow, request))
+            Apply(await request(read, null));
+    }
+
     private void HandleNotification(string method, JsonElement payload)
     {
         if (method != "account/rateLimits/updated") return;
@@ -61,24 +75,25 @@ internal sealed class CodexUsageService : IDisposable
         catch { MarkStale(); }
     }
 
-    private void Apply(JsonElement payload, bool preserveMissingBankedResets = false)
+    private UsageState? Apply(JsonElement payload, bool preserveMissingBankedResets = false)
     {
         var next = UsageState.Parse(payload);
-        if (next is null) return;
+        if (next is null) return null;
         lock (sync)
         {
-            if (disposed) return;
-            if (next.BankedResetExpirations is null)
+            if (disposed) return null;
+            if (next.BankedResets is null)
             {
                 next = next with
                 {
-                    BankedResetExpirations = preserveMissingBankedResets
-                        ? state.BankedResetExpirations
-                        : Array.Empty<DateTimeOffset>()
+                    BankedResets = preserveMissingBankedResets
+                        ? state.BankedResets
+                        : Array.Empty<BankedReset>()
                 };
             }
             state = next;
             Changed?.Invoke(state);
+            return next;
         }
     }
 

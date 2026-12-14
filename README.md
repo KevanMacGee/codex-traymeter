@@ -2,7 +2,7 @@
 
 # Codex TrayMeter
 
-Release 1.0 is out. [Download Codex TrayMeter for Windows](https://github.com/KevanMacGee/codex-traymeter/releases/latest/download/CodexTraymeter.exe)
+[Download the latest published release for Windows](https://github.com/KevanMacGee/codex-traymeter/releases/latest/download/CodexTraymeter.exe). The auto-use option described here requires a build that includes this change.
 
 Codex TrayMeter is a small Windows tray utility that makes your Codex usage limits easy to check.
 
@@ -39,13 +39,24 @@ Expired resets are ignored. If no available reset has a usable expiration time, 
 Right-click the tray icon for:
 
 - **Display** → Remaining / Used
+- **Auto-use banked resets (30 min before expiry)** (off by default)
 - **Start with Windows**
 - **Refresh**
 - **Exit**
 
 ![Screenshot](Screenshot%202026-09-17%20123118.png)
 
-*Right click menu*
+*Original right-click menu*
+
+## Auto-use banked resets
+
+Right-click the tray icon and check **Auto-use banked resets (30 min before expiry)** to turn it on. This setting applies to the account signed in through the local Codex CLI. Uncheck it to stop future attempts. A request already sent to Codex cannot be recalled.
+
+If a reset expires at 10 pm, TrayMeter checks at 9:30 pm. If you start TrayMeter or wake the PC at 9:48 pm, it checks then too. You can still use the reset yourself before that. TrayMeter needs to be running with the PC awake and online during some part of the final 30 minutes. It does not wake the PC.
+
+TrayMeter requests a fresh reading and targets the earliest available Codex reset by ID. It skips expired resets and never buys one. It waits until at least one of the 5-hour or weekly allowances has **less than 80% left** and checks again on later refreshes until expiry. Codex decides whether to apply the reset. [OpenAI explains eligibility and how resets can change your next refresh time.](https://help.openai.com/en/articles/20001498-how-resets-work-in-codex)
+
+After a successful reset, TrayMeter refreshes the display and waits until at least the original expiration time before attempting another reset. Hover over the menu item to see the last attempt in this session. You can also check **Settings → Usage & billing → Usage limit resets → History** in the desktop app.
 
 ## Requirements
 
@@ -136,7 +147,7 @@ It tracks the normal:
 
 It refreshes automatically every two minutes and also listens for Codex rate-limit updates. Reset countdowns are updated locally between refreshes.
 
-Usage values are not saved to disk. The only saved setting is whether you prefer **Remaining** or **Used** display mode.
+TrayMeter saves your display mode and auto-use preference locally. It keeps usage values and reset IDs in memory only.
 
 ❗TrayMeter does not include analytics or telemetry.
 
@@ -154,7 +165,7 @@ For checks against your live Codex sign-in:
 dotnet run --project tests/CodexTraymeter.Checks.csproj -- --live
 ```
 
-The live check uses your existing Codex sign-in. It does not run a model or change your credentials.
+The automated redemption checks use simulated responses. The live check only reads usage through your existing Codex sign-in. It never redeems a reset, runs a model or changes credentials.
 
 ## Codex protocol references
 
