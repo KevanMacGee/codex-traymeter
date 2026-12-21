@@ -10,7 +10,7 @@ It runs quietly in the Windows notification area. Hover over its icon to see you
 
 There is also the option to have the app auto-claim banked resets 30 minutes before they expire. This is experimental and all tests pass but I have not gotten to a banked reset yet to see it in action live. 
 
-There is no main window, no dashboard, and no notifications. It is meant to be minimal and utilitarian.
+It is meant to be minimal and utilitarian. There's no main window, no dashboard, no notifications, it's just what you see in the tray. 
 
 ![Screenshot](Screenshot%202026-12-14%20005041.png)
 
