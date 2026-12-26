@@ -42,9 +42,10 @@ internal static class AutoResetChecks
         await Skip(usage with { BankedResets = null }, "No details cannot trigger a reset");
         await Skip(usage with { BankedResets = [soon with { Id = " " }] }, "No implicit server-selected credit");
         await Skip(usage with { BankedResets = [soon, soon] }, "Ignore ambiguous credit IDs");
-        await Skip(usage with { FiveHourUsed = 20, WeeklyUsed = 20 }, "Exactly 80% remaining is ineligible");
+        await Skip(usage with { FiveHourUsed = 0, WeeklyUsed = 0 }, "Both allowances at 100% remaining need no reset");
+        await Skip(usage with { FiveHourUsed = 0, WeeklyUsed = null }, "A full allowance and a missing one need no reset");
         await Skip(usage with { FiveHourUsed = null, WeeklyUsed = null }, "No usage windows cannot trigger a reset");
-        await Skip(usage with { WeeklyUsed = 101 }, "Invalid percentage cannot trigger a reset");
+        await Skip(usage with { FiveHourUsed = -1, WeeklyUsed = 101 }, "Out-of-range usage cannot trigger a reset");
         check(!auto.HasWarning(now), "Skipped attempts do not warn");
 
         JsonElement sent = default;
@@ -54,8 +55,9 @@ internal static class AutoResetChecks
             sent = JsonSerializer.SerializeToElement(args);
             return Task.FromResult(JsonSerializer.SerializeToElement(new { outcome }));
         }
-        check(await auto.TryUseAsync(usage, now, (m, p) => Answer(m, p, "reset")),
-            "At exactly 30 minutes, weekly usage alone qualifies");
+        var weeklyOnly = usage with { FiveHourUsed = 0, WeeklyUsed = 1 };
+        check(await auto.TryUseAsync(weeklyOnly, now, (m, p) => Answer(m, p, "reset")),
+            "At exactly 30 minutes, 99% weekly remaining qualifies even with a full 5-hour allowance");
         var key = sent.GetProperty("idempotencyKey").GetString();
         check(sent.GetProperty("creditId").GetString() == "soon" && Guid.TryParse(key, out _) &&
             sent.EnumerateObject().Count() == 2, "Target only the earliest unexpired ID with a UUID");
@@ -154,7 +156,7 @@ internal static class AutoResetChecks
         var expiresAt = DateTimeOffset.UtcNow.AddMinutes(12).ToUnixTimeSeconds();
         object Credit(string id, string status = "available", string resetType = "codexRateLimits") =>
             new { id, status, resetType, expiresAt };
-        var snapshot = new { primary = new { windowDurationMins = 300, usedPercent = 56 } };
+        var snapshot = new { primary = new { windowDurationMins = 300, usedPercent = 20 } };
         JsonElement Response(int availableCount, params object[] credits) => JsonSerializer.SerializeToElement(new
         {
             rateLimits = snapshot,
@@ -191,6 +193,6 @@ internal static class AutoResetChecks
         await service.RefreshUsageAsync(Server);
         check(calls.SequenceEqual([read, consume, read]) && sent.GetProperty("creditId").GetString() == "pending" &&
             sent.GetProperty("idempotencyKey").GetString() != key && latest?.BankedResets?.Count == 0,
-            "One targeted redemption after wake or startup, then refresh the display without recursion");
+            "At exactly 80% left on the 5-hour allowance alone, redeem once and refresh without recursion");
     }
 }

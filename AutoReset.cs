@@ -40,13 +40,13 @@ internal sealed class AutoReset(string guardPath)
         if (failedReset is { } failed && !credits.Any(c => c.Id == failed.Id)) failedReset = null;
         if (credits.Count == 0) return false;
 
-        // At least one covered window must have less than 80% remaining.
-        if (fresh.FiveHourUsed is not (> 20 and <= 100) && fresh.WeeklyUsed is not (> 20 and <= 100))
-            return false;
-
         var target = credits.Where(c => c.ExpiresAt > now).MinBy(c => c.ExpiresAt);
         if (target is null || target.ExpiresAt - now > LeadTime || string.IsNullOrWhiteSpace(target.Id) ||
             credits.Count(c => c.Id == target.Id) != 1) return false;
+
+        // Our final 30 minutes fall within Codex's 48-hour exception. Any usage in either window is enough to try.
+        static bool HasUsage(double? usedPercent) => usedPercent is > 0 and <= 100;
+        if (!HasUsage(fresh.FiveHourUsed) && !HasUsage(fresh.WeeklyUsed)) return false;
 
         // Persist the reservation BEFORE sending. A disconnect can hide a successful reset.
         var attempt = new Attempt(AttemptKey(target.Id), now, false);
