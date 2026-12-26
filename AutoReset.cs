@@ -4,6 +4,8 @@ using System.Text.Json;
 
 namespace CodexTraymeter;
 
+internal enum ResetResult { NoChange, Applied, NoCredit }
+
 internal sealed class AutoReset(string guardPath)
 {
     private static readonly TimeSpan LeadTime = TimeSpan.FromMinutes(30);
@@ -30,27 +32,27 @@ internal sealed class AutoReset(string guardPath)
         return delay;
     }
 
-    // Called under the service's refresh gate. A true result requests one read-only follow-up.
-    public async Task<bool> TryUseAsync(UsageState fresh, DateTimeOffset now,
+    // Called under the service's refresh gate. Only a confirmed reset should change usage.
+    public async Task<ResetResult> TryUseAsync(UsageState fresh, DateTimeOffset now,
         Func<string, object?, Task<JsonElement>> request)
     {
-        if (!Enabled || fresh.Stale || fresh.BankedResets is not { } credits) return false;
+        if (!Enabled || fresh.Stale || fresh.BankedResets is not { } credits) return ResetResult.NoChange;
 
         // A later full read can show that the user handled the reset manually.
         if (failedReset is { } failed && !credits.Any(c => c.Id == failed.Id)) failedReset = null;
-        if (credits.Count == 0) return false;
+        if (credits.Count == 0) return ResetResult.NoChange;
 
         var target = credits.Where(c => c.ExpiresAt > now).MinBy(c => c.ExpiresAt);
         if (target is null || target.ExpiresAt - now > LeadTime || string.IsNullOrWhiteSpace(target.Id) ||
-            credits.Count(c => c.Id == target.Id) != 1) return false;
+            credits.Count(c => c.Id == target.Id) != 1) return ResetResult.NoChange;
 
         // Our final 30 minutes fall within Codex's 48-hour exception. Any usage in either window is enough to try.
         static bool HasUsage(double? usedPercent) => usedPercent is > 0 and <= 100;
-        if (!HasUsage(fresh.FiveHourUsed) && !HasUsage(fresh.WeeklyUsed)) return false;
+        if (!HasUsage(fresh.FiveHourUsed) && !HasUsage(fresh.WeeklyUsed)) return ResetResult.NoChange;
 
         // Persist the reservation BEFORE sending. A disconnect can hide a successful reset.
         var attempt = new Attempt(AttemptKey(target.Id), now, false);
-        if (!TryRecord(attempt)) return false;
+        if (!TryRecord(attempt)) return ResetResult.NoChange;
 
         // Never omit creditId. Otherwise Codex can select a different, longer-lived reset.
         string time = now.ToLocalTime().ToString("g");
@@ -70,15 +72,15 @@ internal sealed class AutoReset(string guardPath)
                     LastResult = TryRecord(attempt with { Confirmed = true })
                         ? $"{time} — Banked reset applied."
                         : $"{time} — Reset applied. Could not save confirmation.";
-                    return true;
+                    return ResetResult.Applied;
                 case "noCredit":
                     failedReset = target;
                     LastResult = $"{time} — The selected reset is no longer available.";
-                    return true;
+                    return ResetResult.NoCredit;
                 case "nothingToReset":
                     failedReset = target;
                     LastResult = $"{time} — Codex reported no eligible usage window.";
-                    return false;
+                    return ResetResult.NoChange;
                 default:
                     throw new JsonException("Unknown banked reset outcome.");
             }

@@ -6,17 +6,28 @@ namespace CodexTraymeter;
 
 internal sealed class CodexUsageService : IDisposable
 {
+    private static readonly TimeSpan ResetCheckInterval = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan ResetCheckDuration = TimeSpan.FromSeconds(30);
     private readonly SemaphoreSlim refreshGate = new(1);
     private readonly object sync = new();
     private Connection? connection;
     private UsageState state = new();
+    private (UsageState Before, DateTimeOffset Until)? postResetRefresh;
     private bool disposed;
     public event Action<UsageState>? Changed;
     public AutoReset AutoUse { get; init; } = new(Settings.ResetGuardPath);
+    internal TimeProvider Clock { get; init; } = TimeProvider.System;
 
     public TimeSpan PollDelay
     {
-        get { lock (sync) return AutoUse.PollDelay(state, DateTimeOffset.UtcNow); }
+        get
+        {
+            lock (sync)
+            {
+                var now = Clock.GetUtcNow();
+                return postResetRefresh?.Until > now ? ResetCheckInterval : AutoUse.PollDelay(state, now);
+            }
+        }
     }
 
     public async Task RefreshAsync()
@@ -63,30 +74,55 @@ internal sealed class CodexUsageService : IDisposable
     internal async Task RefreshUsageAsync(Func<string, object?, Task<JsonElement>> request)
     {
         const string read = "account/rateLimits/read";
+        // The read that catches up after a reset must never trigger another redemption.
+        bool readOnly;
+        lock (sync) readOnly = postResetRefresh?.Until >= Clock.GetUtcNow();
         var fresh = Apply(await request(read, null));
-        if (fresh is not null && await AutoUse.TryUseAsync(fresh, DateTimeOffset.UtcNow, request))
-            Apply(await request(read, null));
+        if (readOnly || fresh is null) return;
+
+        var result = await AutoUse.TryUseAsync(fresh, Clock.GetUtcNow(), request);
+        if (result == ResetResult.NoChange) return;
+        if (result == ResetResult.Applied)
+        {
+            // Codex can remove the credit before the new percentages are visible.
+            lock (sync) postResetRefresh = (fresh, Clock.GetUtcNow() + ResetCheckDuration);
+            MarkStale();
+        }
+        Apply(await request(read, null));
     }
 
     private void HandleNotification(string method, JsonElement payload)
     {
         if (method != "account/rateLimits/updated") return;
-        try { Apply(payload, preserveMissingBankedResets: true); }
+        try { Apply(payload, isNotification: true); }
         catch { MarkStale(); }
     }
 
-    private UsageState? Apply(JsonElement payload, bool preserveMissingBankedResets = false)
+    private UsageState? Apply(JsonElement payload, bool isNotification = false)
     {
         var next = UsageState.Parse(payload);
         if (next is null) return null;
         lock (sync)
         {
             if (disposed) return null;
+            if (postResetRefresh is { } refresh)
+            {
+                // Look for a drop in each used window. New usage can arrive before the first read.
+                static bool StillWaiting(double? before, double? current) =>
+                    before is > 0 and <= 100 && (current is null or < 0 || current >= before);
+
+                var now = Clock.GetUtcNow();
+                bool waiting = StillWaiting(refresh.Before.FiveHourUsed, next.FiveHourUsed) ||
+                               StillWaiting(refresh.Before.WeeklyUsed, next.WeeklyUsed);
+                if (waiting && now <= refresh.Until) next = next with { Stale = true };
+                if (now >= refresh.Until || (!isNotification && !next.Stale))
+                    postResetRefresh = null;
+            }
             if (next.BankedResets is null)
             {
                 next = next with
                 {
-                    BankedResets = preserveMissingBankedResets
+                    BankedResets = isNotification
                         ? state.BankedResets
                         : Array.Empty<BankedReset>()
                 };
