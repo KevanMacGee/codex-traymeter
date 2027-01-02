@@ -52,6 +52,8 @@ Right-click the tray icon for:
 
 ## Auto-use banked resets
 
+Update: The auto-reclaim function worked fine. I've only had the opportunity to test it once, but it worked as expected.
+
 Right-click the tray icon and check **Auto-use banked resets (30 min before expiry)** to turn it on. This setting applies to the account signed in through the local Codex CLI. Uncheck it to stop future attempts. A request already sent to Codex cannot be recalled.
 
 If a reset expires at 10 pm, TrayMeter checks at 9:30 pm. If you start TrayMeter or wake the PC at 9:48 pm, it checks then too. You can still use the reset yourself before that. TrayMeter needs to be running with the PC awake and online during some part of the final 30 minutes. It does not wake the PC.
